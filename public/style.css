@@ -64,6 +64,7 @@ h1 {
 
 .search-box {
   display: flex;
+  align-items: center;
   border: 1px solid #dfe1e5;
   border-radius: 24px;
   overflow: hidden;
@@ -87,6 +88,25 @@ h1 {
 
 #question::placeholder {
   color: #9aa0a6;
+}
+
+.clear-btn {
+  border: none;
+  background: none;
+  color: #70757a;
+  font-size: 22px;
+  line-height: 1;
+  padding: 0 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.clear-btn:hover {
+  color: #202124;
+}
+
+.clear-btn.hidden {
+  display: none;
 }
 
 #submit-btn {
