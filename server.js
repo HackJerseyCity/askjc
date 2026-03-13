@@ -7,6 +7,8 @@ const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
+app.get("/up", (req, res) => res.send("OK"));
+
 const anthropic = new Anthropic();
 
 // --- Tool definitions for Claude ---
