@@ -7,6 +7,12 @@ const answerArea = document.getElementById("answer-area");
 const appDiv = document.getElementById("app");
 const clearBtn = document.getElementById("clear-btn");
 
+const toolLabels = {
+  search_jc_website: "Searching city website",
+  fetch_jc_page: "Reading page",
+  search_municipal_code: "Searching municipal code",
+};
+
 // --- Clear button ---
 
 input.addEventListener("input", () => {
@@ -132,12 +138,6 @@ async function askQuestion(question, force) {
 }
 
 // --- SSE event handling ---
-
-const toolLabels = {
-  search_jc_website: "Searching city website",
-  fetch_jc_page: "Reading page",
-  search_municipal_code: "Searching municipal code",
-};
 
 function handleEvent(event, data) {
   if (event === "status") {
