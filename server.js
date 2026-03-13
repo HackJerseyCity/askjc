@@ -4,7 +4,7 @@ const Anthropic = require("@anthropic-ai/sdk").default;
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
-const { saveAnswer, getAnswer } = require("./db");
+const { saveAnswer, getAnswer, findSimilarAnswer } = require("./db");
 
 const app = express();
 app.use(express.json());
@@ -236,7 +236,7 @@ When answering questions:
 - For important decisions (permits, legal questions), note that the resident should confirm with the relevant department.`;
 
 app.post("/api/ask", async (req, res) => {
-  const { question } = req.body;
+  const { question, force } = req.body;
   if (!question || typeof question !== "string" || question.trim().length === 0) {
     return res.status(400).json({ error: "Please provide a question." });
   }
@@ -250,6 +250,18 @@ app.post("/api/ask", async (req, res) => {
   const send = (event, data) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
+
+  // Check cache first (unless forced refresh)
+  if (!force) {
+    const cached = findSimilarAnswer(question.trim());
+    if (cached) {
+      cached.toolSteps.forEach((step) => send("status", step));
+      send("answer", { text: cached.answer });
+      send("done", { id: cached.id, cached: true });
+      res.end();
+      return;
+    }
+  }
 
   try {
     let messages = [{ role: "user", content: question.trim() }];

@@ -40,7 +40,7 @@ async function loadPermalink(id) {
     });
 
     answerArea.innerHTML = markdownToHtml(data.answer);
-    addShareButton(id);
+    addActionButtons(id, true);
   } catch {
     answerArea.innerHTML = '<div class="error-message">Failed to load this answer.</div>';
   }
@@ -57,11 +57,14 @@ document.querySelectorAll(".example-btn").forEach((btn) => {
 
 // --- Form submit ---
 
-form.addEventListener("submit", async (e) => {
+form.addEventListener("submit", (e) => {
   e.preventDefault();
   const question = input.value.trim();
   if (!question) return;
+  askQuestion(question, false);
+});
 
+async function askQuestion(question, force) {
   // Move layout to top
   appDiv.classList.remove("centered");
   appDiv.classList.add("top");
@@ -80,7 +83,7 @@ form.addEventListener("submit", async (e) => {
     const resp = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, force }),
     });
 
     const reader = resp.body.getReader();
@@ -112,7 +115,7 @@ form.addEventListener("submit", async (e) => {
     submitBtn.disabled = false;
     submitBtn.textContent = "Ask";
   }
-});
+}
 
 // --- SSE event handling ---
 
@@ -140,30 +143,46 @@ function handleEvent(event, data) {
   } else if (event === "done") {
     statusArea.querySelectorAll(".status-item").forEach((el) => el.classList.add("done"));
     if (data.id) {
-      // Update URL to permalink without reloading
       window.history.replaceState(null, "", `/a/${data.id}`);
-      addShareButton(data.id);
+      addActionButtons(data.id, data.cached);
     }
   }
 }
 
-// --- Share button ---
+// --- Action buttons ---
 
-function addShareButton(id) {
-  const existing = document.querySelector(".share-btn");
+function addActionButtons(id, cached) {
+  const existing = document.querySelector(".action-buttons");
   if (existing) existing.remove();
 
-  const btn = document.createElement("button");
-  btn.className = "share-btn";
-  btn.textContent = "Copy link";
-  btn.addEventListener("click", () => {
+  const wrap = document.createElement("div");
+  wrap.className = "action-buttons";
+
+  // Copy link
+  const shareBtn = document.createElement("button");
+  shareBtn.className = "share-btn";
+  shareBtn.textContent = "Copy link";
+  shareBtn.addEventListener("click", () => {
     const url = `${window.location.origin}/a/${id}`;
     navigator.clipboard.writeText(url).then(() => {
-      btn.textContent = "Copied!";
-      setTimeout(() => (btn.textContent = "Copy link"), 2000);
+      shareBtn.textContent = "Copied!";
+      setTimeout(() => (shareBtn.textContent = "Copy link"), 2000);
     });
   });
-  answerArea.appendChild(btn);
+  wrap.appendChild(shareBtn);
+
+  // Refresh button — always show, but label differently if cached
+  const refreshBtn = document.createElement("button");
+  refreshBtn.className = "share-btn refresh-btn";
+  refreshBtn.textContent = cached ? "Get a fresh answer" : "Try again";
+  refreshBtn.addEventListener("click", () => {
+    const question = input.value.trim();
+    if (!question) return;
+    askQuestion(question, true);
+  });
+  wrap.appendChild(refreshBtn);
+
+  answerArea.appendChild(wrap);
 }
 
 // --- Markdown to HTML ---

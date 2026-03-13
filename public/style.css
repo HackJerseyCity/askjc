@@ -267,9 +267,14 @@ h1 {
   font-size: 14px;
 }
 
+.action-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
 .share-btn {
   display: inline-block;
-  margin-top: 16px;
   background: none;
   border: 1px solid #dadce0;
   border-radius: 16px;
