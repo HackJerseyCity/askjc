@@ -342,9 +342,10 @@ app.post("/api/ask", async (req, res) => {
   } catch (err) {
     console.error("Anthropic error:", err?.status, err?.error?.type, err?.message);
     if (err?.error) console.error("Anthropic error detail:", JSON.stringify(err.error));
+    const errType = err?.error?.type || err?.error?.error?.type;
     const isRateLimit =
-      err?.status === 429 || err?.error?.type === "rate_limit_error" ||
-      err?.status === 529 || err?.error?.type === "overloaded_error";
+      err?.status === 429 || err?.status === 529 ||
+      errType === "rate_limit_error" || errType === "overloaded_error";
     if (isRateLimit) {
       send("error", {
         message:
