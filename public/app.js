@@ -72,7 +72,7 @@ form.addEventListener("submit", async (e) => {
 });
 
 const toolLabels = {
-  search_jc_website: "Searching jerseycitynj.gov",
+  search_jc_website: "Searching city website",
   fetch_jc_page: "Reading page",
   search_municipal_code: "Searching municipal code",
 };
@@ -81,14 +81,9 @@ function handleEvent(event, data) {
   if (event === "status") {
     const label = toolLabels[data.tool] || data.tool;
     const id = `status-${Date.now()}`;
-    // For page fetches, show a shortened URL
-    let queryDisplay = data.query;
-    if (data.query && data.query.startsWith("http")) {
-      try { queryDisplay = new URL(data.query).pathname.split("/").pop() || data.query; } catch {}
-    }
     statusArea.innerHTML +=
       `<span class="status-item" id="${id}">` +
-      `<span class="spinner"></span>${label}${queryDisplay ? ` for "${queryDisplay}"` : ""}</span>`;
+      `<span class="spinner"></span>${label}</span>`;
     // Mark done after a beat (the real "done" comes when the answer arrives)
     setTimeout(() => {
       const el = document.getElementById(id);
