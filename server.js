@@ -340,14 +340,15 @@ app.post("/api/ask", async (req, res) => {
     send("done", { id });
     res.end();
   } catch (err) {
-    console.error("Error:", err);
+    console.error("Anthropic error:", err?.status, err?.error?.type, err?.message);
+    if (err?.error) console.error("Anthropic error detail:", JSON.stringify(err.error));
     const isRateLimit =
       err?.status === 429 || err?.error?.type === "rate_limit_error" ||
       err?.status === 529 || err?.error?.type === "overloaded_error";
     if (isRateLimit) {
       send("error", {
         message:
-          "AskJC has hit its budget limit for now. This is a personal project — not an official city service. " +
+          "AskJC has hit its budget limit for now, give us some time to scale! This is a personal project — not an official city service. " +
           "If you'd like to see Jersey City build something like this for real, let your council member know! " +
           "Find yours at jerseycitynj.gov/citycouncil.",
       });
