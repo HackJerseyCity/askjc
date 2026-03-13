@@ -15,15 +15,17 @@ const toolLabels = {
 
 // --- Clear button ---
 
-input.addEventListener("input", () => {
-  clearBtn.classList.toggle("hidden", input.value.length === 0);
-});
+if (clearBtn) {
+  input.addEventListener("input", () => {
+    clearBtn.classList.toggle("hidden", input.value.length === 0);
+  });
 
-clearBtn.addEventListener("click", () => {
-  input.value = "";
-  clearBtn.classList.add("hidden");
-  input.focus();
-});
+  clearBtn.addEventListener("click", () => {
+    input.value = "";
+    clearBtn.classList.add("hidden");
+    input.focus();
+  });
+}
 
 // --- Permalink detection on load ---
 
@@ -50,7 +52,7 @@ async function loadPermalink(id) {
     const data = await resp.json();
 
     input.value = data.question;
-    clearBtn.classList.remove("hidden");
+    if (clearBtn) clearBtn.classList.remove("hidden");
 
     // Show tool steps (all done)
     data.toolSteps.forEach((step) => {
