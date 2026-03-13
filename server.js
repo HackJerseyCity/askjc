@@ -1,0 +1,314 @@
+require("dotenv").config();
+const express = require("express");
+const Anthropic = require("@anthropic-ai/sdk").default;
+const path = require("path");
+
+const app = express();
+app.use(express.json());
+app.use(express.static(path.join(__dirname, "public")));
+
+const anthropic = new Anthropic();
+
+// --- Tool definitions for Claude ---
+
+const tools = [
+  {
+    name: "search_jc_website",
+    description:
+      "Search the official Jersey City government website (jerseycitynj.gov) for information about city services, departments, permits, events, contacts, and general government information. Use this for questions about city operations, services, people, departments, and how-to questions.",
+    input_schema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "The search query to find relevant information on the JC website",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "fetch_jc_page",
+    description:
+      "Fetch and read the text content of a specific page on jerseycitynj.gov. Use this after searching to read the full content of a relevant result page and get detailed information like contacts, phone numbers, hours, requirements, etc.",
+    input_schema: {
+      type: "object",
+      properties: {
+        url: {
+          type: "string",
+          description: "The full URL of the jerseycitynj.gov page to fetch",
+        },
+      },
+      required: ["url"],
+    },
+  },
+  {
+    name: "search_municipal_code",
+    description:
+      "Search the Jersey City municipal code (legal ordinances and regulations) on Municode. Use this for questions about laws, regulations, zoning, permits, ordinances, legal requirements, code violations, and what is or isn't allowed by city law.",
+    input_schema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "The search query to find relevant municipal code sections",
+        },
+      },
+      required: ["query"],
+    },
+  },
+];
+
+// --- JC Website session management ---
+// The JC search API requires a valid ASP.NET session cookie.
+// We obtain one by hitting the homepage, then reuse it for searches.
+
+const UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.3 Safari/605.1.15";
+const JC_PROVIDERS = '["6189744-20174812","6189660-20479241","6189660-20894076"]';
+
+let jcSessionCookie = null;
+let jcSessionExpiry = 0;
+
+async function getJCSession() {
+  if (jcSessionCookie && Date.now() < jcSessionExpiry) {
+    return jcSessionCookie;
+  }
+  const resp = await fetch("https://www.jerseycitynj.gov/", {
+    headers: { "User-Agent": UA },
+    redirect: "follow",
+  });
+  const setCookie = resp.headers.getSetCookie?.() || [];
+  const sessionCookie = setCookie
+    .map((c) => c.split(";")[0])
+    .filter((c) => c.startsWith("ASP.NET_SessionId="))
+    .join("; ");
+  if (sessionCookie) {
+    jcSessionCookie = sessionCookie;
+    jcSessionExpiry = Date.now() + 15 * 60 * 1000; // 15 min
+  }
+  return jcSessionCookie;
+}
+
+// --- Tool execution ---
+
+async function searchJCWebsite(query) {
+  try {
+    const cookie = await getJCSession();
+    const url = `https://www.jerseycitynj.gov/WebApi/search/search?q=${encodeURIComponent(query)}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=UTF-8",
+        Accept: "application/json, text/javascript, */*; q=0.01",
+        "User-Agent": UA,
+        Origin: "https://www.jerseycitynj.gov",
+        Referer: "https://www.jerseycitynj.gov/search/default.aspx",
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      body: JC_PROVIDERS,
+    });
+    const data = await resp.json();
+    if (Array.isArray(data)) {
+      return data.slice(0, 10).map((r) => ({
+        title: r.Title,
+        url: r.Url,
+        snippet: r.Description || "",
+        date: r.DateString || "",
+      }));
+    }
+    return JSON.stringify(data).slice(0, 3000);
+  } catch (err) {
+    return { error: `JC website search failed: ${err.message}` };
+  }
+}
+
+async function fetchJCPage(url) {
+  try {
+    // Only allow jerseycitynj.gov URLs
+    const parsed = new URL(url);
+    if (!parsed.hostname.endsWith("jerseycitynj.gov")) {
+      return { error: "Only jerseycitynj.gov URLs are allowed" };
+    }
+    const resp = await fetch(url, {
+      headers: { "User-Agent": UA },
+      redirect: "follow",
+    });
+    const html = await resp.text();
+    // Extract meaningful text content from the page body
+    // Strip scripts, styles, nav, and HTML tags
+    let text = html
+      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
+      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
+      .replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, "")
+      .replace(/<header[^>]*>[\s\S]*?<\/header>/gi, "")
+      .replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&#\d+;/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    // Truncate to keep context manageable
+    return { content: text.slice(0, 4000), url };
+  } catch (err) {
+    return { error: `Failed to fetch page: ${err.message}` };
+  }
+}
+
+async function searchMunicipalCode(query) {
+  try {
+    const params = new URLSearchParams({
+      searchText: query,
+      stateId: "30",
+      clientId: "2774",
+      searchMode: "CLIENTMODE",
+      contentTypeId: "ORDINANCES",
+    });
+    const url = `https://library.municode.com/localapi/search?${params}`;
+    const resp = await fetch(url, {
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "User-Agent": UA,
+        Referer: "https://library.municode.com/nj/jersey_city",
+        "X-CSRF": "1",
+      },
+    });
+    const data = await resp.json();
+    if (data && data.hits) {
+      return data.hits.slice(0, 8).map((r) => ({
+        title: r.title,
+        url: `https://library.municode.com/nj/jersey_city/codes/code_of_ordinances?nodeId=${r.nodeId}`,
+        snippet: (r.contentFragment || "").replace(/<[^>]+>/g, "").slice(0, 400),
+        breadcrumbs: (r.ancestors || []).map((a) => a.title).join(" > "),
+      }));
+    }
+    return JSON.stringify(data).slice(0, 3000);
+  } catch (err) {
+    return { error: `Municipal code search failed: ${err.message}` };
+  }
+}
+
+async function executeTool(name, input) {
+  switch (name) {
+    case "search_jc_website":
+      return await searchJCWebsite(input.query);
+    case "fetch_jc_page":
+      return await fetchJCPage(input.url);
+    case "search_municipal_code":
+      return await searchMunicipalCode(input.query);
+    default:
+      return { error: `Unknown tool: ${name}` };
+  }
+}
+
+// --- API endpoint ---
+
+const SYSTEM_PROMPT = `You are AskJC, a helpful assistant for Jersey City, New Jersey residents. You answer questions about city government, services, permits, regulations, departments, elected officials, and how to get things done in Jersey City.
+
+You have access to these tools:
+1. search_jc_website - Search the official Jersey City website (jerseycitynj.gov)
+2. fetch_jc_page - Fetch and read the full content of a jerseycitynj.gov page
+3. search_municipal_code - Search the Jersey City municipal code on Municode
+
+When answering questions:
+- ALWAYS search before answering. Never rely on your training data for JC-specific facts like who the mayor is, department contacts, or current policies. Your training data may be outdated.
+- Search one or both sources as appropriate. For factual/how-to questions, search the website. For legal/regulatory questions, search the municipal code. For many questions, search both.
+- After searching, use fetch_jc_page to read the most relevant result page(s) to get detailed information like names, contacts, phone numbers, hours, and requirements.
+- Synthesize results into a clear, direct answer. Don't just list search results.
+- Include specific links, phone numbers, or department names when available.
+- If you can't find a definitive answer, say so honestly and suggest contacting City Hall at 201-547-5000.
+- Be concise but thorough. Residents want actionable answers.
+- When citing municipal code, reference the specific section number.
+- For important decisions (permits, legal questions), note that the resident should confirm with the relevant department.`;
+
+app.post("/api/ask", async (req, res) => {
+  const { question } = req.body;
+  if (!question || typeof question !== "string" || question.trim().length === 0) {
+    return res.status(400).json({ error: "Please provide a question." });
+  }
+
+  // Set up SSE
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders();
+
+  const send = (event, data) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    let messages = [{ role: "user", content: question.trim() }];
+
+    // Agentic loop: keep going until Claude gives a final text response
+    let iterations = 0;
+    const MAX_ITERATIONS = 5;
+
+    while (iterations < MAX_ITERATIONS) {
+      iterations++;
+
+      const response = await anthropic.messages.create({
+        model: "claude-sonnet-4-6",
+        max_tokens: 1500,
+        system: SYSTEM_PROMPT,
+        tools,
+        messages,
+      });
+
+      // Check if Claude wants to use tools
+      const toolUseBlocks = response.content.filter((b) => b.type === "tool_use");
+      const textBlocks = response.content.filter((b) => b.type === "text");
+
+      if (toolUseBlocks.length > 0) {
+        // Report which tools are being used
+        for (const tu of toolUseBlocks) {
+          send("status", {
+            tool: tu.name,
+            query: tu.input.query || tu.input.url || "",
+          });
+        }
+
+        // Execute all tool calls
+        const toolResults = [];
+        for (const tu of toolUseBlocks) {
+          const result = await executeTool(tu.name, tu.input);
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: tu.id,
+            content: JSON.stringify(result),
+          });
+        }
+
+        // Add assistant response and tool results to messages
+        messages.push({ role: "assistant", content: response.content });
+        messages.push({ role: "user", content: toolResults });
+
+        // If stop_reason is end_turn with text, we're done
+        if (response.stop_reason === "end_turn" && textBlocks.length > 0) {
+          send("answer", { text: textBlocks.map((b) => b.text).join("\n") });
+          break;
+        }
+      } else {
+        // Final text response
+        const answer = textBlocks.map((b) => b.text).join("\n");
+        send("answer", { text: answer });
+        break;
+      }
+    }
+
+    send("done", {});
+    res.end();
+  } catch (err) {
+    console.error("Error:", err);
+    send("error", { message: "Something went wrong. Please try again." });
+    res.end();
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`AskJC running at http://localhost:${PORT}`);
+});

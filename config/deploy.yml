@@ -1,0 +1,25 @@
+service: askjc
+
+image: aosik/askjc
+
+servers:
+  web:
+    hosts:
+      - 89.167.56.225
+
+proxy:
+  ssl: true
+  host: askjc.hackjc.org
+  app_port: 3000
+
+registry:
+  username: aosik
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+env:
+  secret:
+    - ANTHROPIC_API_KEY
+
+builder:
+  arch: amd64

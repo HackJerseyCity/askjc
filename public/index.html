@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AskJC - Jersey City Government Assistant</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app" class="centered">
+    <header>
+      <h1>Ask<span class="accent">JC</span></h1>
+      <p class="tagline">Your Jersey City Government Assistant</p>
+    </header>
+
+    <form id="search-form">
+      <div class="search-box">
+        <input
+          type="text"
+          id="question"
+          placeholder="Do I need a permit to replace my windows?"
+          autocomplete="off"
+          autofocus
+        >
+        <button type="submit" id="submit-btn">Ask</button>
+      </div>
+      <div class="examples">
+        Try: <button type="button" class="example-btn">Who is the mayor?</button>
+        <button type="button" class="example-btn">Do I need a permit to build a deck?</button>
+        <button type="button" class="example-btn">How do I pay a parking ticket?</button>
+      </div>
+    </form>
+
+    <div id="results" class="hidden">
+      <div id="status-area"></div>
+      <div id="answer-area"></div>
+    </div>
+  </div>
+
+  <footer>
+    <p>AskJC searches <a href="https://www.jerseycitynj.gov" target="_blank">jerseycitynj.gov</a> and the <a href="https://library.municode.com/nj/jersey_city" target="_blank">municipal code</a> to answer your questions.<br>
+    Answers are AI-generated and may not be current. Always confirm with the relevant department for important decisions.</p>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
