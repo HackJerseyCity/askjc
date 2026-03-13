@@ -16,6 +16,16 @@ db.exec(`
   )
 `);
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS queries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question TEXT NOT NULL,
+    stemmed TEXT NOT NULL,
+    cached INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )
+`);
+
 function saveAnswer(id, question, answer, toolSteps) {
   const stmt = db.prepare(
     "INSERT INTO answers (id, question, answer, tool_steps) VALUES (?, ?, ?, ?)"
@@ -118,4 +128,33 @@ function findSimilarAnswer(question) {
   return null;
 }
 
-module.exports = { saveAnswer, getAnswer, findSimilarAnswer };
+// --- Query logging ---
+
+function logQuery(question, cached) {
+  const stemmed = tokenize(question).sort().join(" ");
+  db.prepare(
+    "INSERT INTO queries (question, stemmed, cached) VALUES (?, ?, ?)"
+  ).run(question, stemmed, cached ? 1 : 0);
+}
+
+function getTopQueries(limit = 25) {
+  return db.prepare(`
+    SELECT stemmed, COUNT(*) as count,
+           MIN(question) as example,
+           SUM(cached) as cache_hits,
+           MAX(created_at) as last_asked
+    FROM queries
+    GROUP BY stemmed
+    ORDER BY count DESC
+    LIMIT ?
+  `).all(limit);
+}
+
+function getQueryStats() {
+  const total = db.prepare("SELECT COUNT(*) as n FROM queries").get().n;
+  const cached = db.prepare("SELECT COUNT(*) as n FROM queries WHERE cached = 1").get().n;
+  const unique = db.prepare("SELECT COUNT(DISTINCT stemmed) as n FROM queries").get().n;
+  return { total, cached, unique };
+}
+
+module.exports = { saveAnswer, getAnswer, findSimilarAnswer, logQuery, getTopQueries, getQueryStats };

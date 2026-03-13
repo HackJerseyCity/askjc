@@ -4,7 +4,7 @@ const Anthropic = require("@anthropic-ai/sdk").default;
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
-const { saveAnswer, getAnswer, findSimilarAnswer } = require("./db");
+const { saveAnswer, getAnswer, findSimilarAnswer, logQuery, getTopQueries, getQueryStats } = require("./db");
 
 const app = express();
 app.use(express.json());
@@ -255,6 +255,7 @@ app.post("/api/ask", async (req, res) => {
   if (!force) {
     const cached = findSimilarAnswer(question.trim());
     if (cached) {
+      logQuery(question.trim(), true);
       cached.toolSteps.forEach((step) => send("status", step));
       send("answer", { text: cached.answer });
       send("done", { id: cached.id, cached: true });
@@ -330,6 +331,7 @@ app.post("/api/ask", async (req, res) => {
       id = generateId();
       try {
         saveAnswer(id, question.trim(), answerText, toolSteps);
+        logQuery(question.trim(), false);
       } catch (err) {
         console.error("Failed to save answer:", err);
       }
@@ -354,6 +356,14 @@ app.post("/api/ask", async (req, res) => {
     }
     res.end();
   }
+});
+
+// --- Stats API ---
+
+app.get("/api/stats", (req, res) => {
+  const stats = getQueryStats();
+  const top = getTopQueries(25);
+  res.json({ ...stats, topQueries: top });
 });
 
 // --- Permalink API ---
