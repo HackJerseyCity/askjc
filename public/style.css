@@ -230,6 +230,35 @@ h1 {
   color: #5f6368;
 }
 
+.table-wrap {
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+#answer-area table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#answer-area th,
+#answer-area td {
+  border: 1px solid #dadce0;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+#answer-area th {
+  background: #f8f9fa;
+  font-weight: 600;
+  color: #202124;
+}
+
+#answer-area tr:nth-child(even) {
+  background: #fafafa;
+}
+
 .error-message {
   color: #d93025;
   background: #fce8e6;

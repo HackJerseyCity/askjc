@@ -106,6 +106,44 @@ function handleEvent(event, data) {
 
 // Minimal markdown to HTML (handles common patterns)
 function markdownToHtml(md) {
+  // Extract tables before escaping, since we need raw pipe characters
+  const tablePlaceholders = [];
+  md = md.replace(/((?:^\|.+\|[ ]*\n?)+)/gm, (match) => {
+    const rows = match.trim().split("\n").filter((r) => r.trim());
+    // Need at least a header + separator + one data row
+    if (rows.length < 2) return match;
+
+    // Find the separator row (contains only |, -, :, spaces)
+    let sepIndex = rows.findIndex((r) => /^\|[\s:|-]+\|$/.test(r.trim()));
+    if (sepIndex < 0) sepIndex = 1; // assume second row
+
+    const parseRow = (row) =>
+      row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+
+    const headers = parseRow(rows[sepIndex - 1] || rows[0]);
+    const dataRows = rows
+      .filter((_, i) => i !== sepIndex && i !== sepIndex - 1)
+      .map(parseRow);
+
+    let table = '<div class="table-wrap"><table><thead><tr>';
+    headers.forEach((h) => (table += `<th>${escapeHtml(h)}</th>`));
+    table += "</tr></thead><tbody>";
+    dataRows.forEach((row) => {
+      table += "<tr>";
+      row.forEach((cell) => {
+        // Allow bold in cells
+        let c = escapeHtml(cell).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+        table += `<td>${c}</td>`;
+      });
+      table += "</tr>";
+    });
+    table += "</tbody></table></div>";
+
+    const placeholder = `%%TABLE_${tablePlaceholders.length}%%`;
+    tablePlaceholders.push(table);
+    return "\n" + placeholder + "\n";
+  });
+
   let html = escapeHtml(md);
 
   // Headers
@@ -155,6 +193,14 @@ function markdownToHtml(md) {
   html = html.replace(/(<\/ul>)<\/p>/g, "$1");
   html = html.replace(/<p>(<blockquote>)/g, "$1");
   html = html.replace(/(<\/blockquote>)<\/p>/g, "$1");
+
+  // Restore tables
+  tablePlaceholders.forEach((table, i) => {
+    html = html.replace(`%%TABLE_${i}%%`, table);
+    // Clean up paragraph wrapping around tables
+    html = html.replace(`<p>${table}`, table);
+    html = html.replace(`${table}</p>`, table);
+  });
 
   return html;
 }
