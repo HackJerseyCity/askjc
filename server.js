@@ -327,7 +327,19 @@ app.post("/api/ask", async (req, res) => {
     res.end();
   } catch (err) {
     console.error("Error:", err);
-    send("error", { message: "Something went wrong. Please try again." });
+    const isRateLimit =
+      err?.status === 429 || err?.error?.type === "rate_limit_error" ||
+      err?.status === 529 || err?.error?.type === "overloaded_error";
+    if (isRateLimit) {
+      send("error", {
+        message:
+          "AskJC has hit its budget limit for now. This is a personal project — not an official city service. " +
+          "If you'd like to see Jersey City build something like this for real, let your council member know! " +
+          "Find yours at jerseycitynj.gov/citycouncil.",
+      });
+    } else {
+      send("error", { message: "Something went wrong. Please try again." });
+    }
     res.end();
   }
 });
