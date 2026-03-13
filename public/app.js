@@ -6,13 +6,56 @@ const statusArea = document.getElementById("status-area");
 const answerArea = document.getElementById("answer-area");
 const appDiv = document.getElementById("app");
 
-// Example buttons
+// --- Permalink detection on load ---
+
+const permalinkMatch = window.location.pathname.match(/^\/a\/([a-z0-9]+)$/i);
+if (permalinkMatch) {
+  loadPermalink(permalinkMatch[1]);
+}
+
+async function loadPermalink(id) {
+  appDiv.classList.remove("centered");
+  appDiv.classList.add("top");
+  resultsDiv.classList.remove("hidden");
+  statusArea.innerHTML = "";
+  answerArea.innerHTML =
+    '<div class="loading-placeholder" style="width:100%"></div>' +
+    '<div class="loading-placeholder"></div>';
+
+  try {
+    const resp = await fetch(`/api/answers/${id}`);
+    if (!resp.ok) {
+      answerArea.innerHTML = '<div class="error-message">This answer was not found.</div>';
+      return;
+    }
+    const data = await resp.json();
+
+    input.value = data.question;
+
+    // Show tool steps (all done)
+    data.toolSteps.forEach((step) => {
+      const label = toolLabels[step.tool] || step.tool;
+      statusArea.innerHTML +=
+        `<span class="status-item done">${label}</span>`;
+    });
+
+    answerArea.innerHTML = markdownToHtml(data.answer);
+    addShareButton(id);
+  } catch {
+    answerArea.innerHTML = '<div class="error-message">Failed to load this answer.</div>';
+  }
+}
+
+// --- Example buttons ---
+
 document.querySelectorAll(".example-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     input.value = btn.textContent;
     form.dispatchEvent(new Event("submit"));
   });
 });
+
+// --- Form submit ---
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -71,6 +114,8 @@ form.addEventListener("submit", async (e) => {
   }
 });
 
+// --- SSE event handling ---
+
 const toolLabels = {
   search_jc_website: "Searching city website",
   fetch_jc_page: "Reading page",
@@ -84,7 +129,6 @@ function handleEvent(event, data) {
     statusArea.innerHTML +=
       `<span class="status-item" id="${id}">` +
       `<span class="spinner"></span>${label}</span>`;
-    // Mark done after a beat (the real "done" comes when the answer arrives)
     setTimeout(() => {
       const el = document.getElementById(id);
       if (el) el.classList.add("done");
@@ -94,23 +138,45 @@ function handleEvent(event, data) {
   } else if (event === "error") {
     answerArea.innerHTML = `<div class="error-message">${escapeHtml(data.message)}</div>`;
   } else if (event === "done") {
-    // Mark all statuses as done
     statusArea.querySelectorAll(".status-item").forEach((el) => el.classList.add("done"));
+    if (data.id) {
+      // Update URL to permalink without reloading
+      window.history.replaceState(null, "", `/a/${data.id}`);
+      addShareButton(data.id);
+    }
   }
 }
 
-// Minimal markdown to HTML (handles common patterns)
+// --- Share button ---
+
+function addShareButton(id) {
+  const existing = document.querySelector(".share-btn");
+  if (existing) existing.remove();
+
+  const btn = document.createElement("button");
+  btn.className = "share-btn";
+  btn.textContent = "Copy link";
+  btn.addEventListener("click", () => {
+    const url = `${window.location.origin}/a/${id}`;
+    navigator.clipboard.writeText(url).then(() => {
+      btn.textContent = "Copied!";
+      setTimeout(() => (btn.textContent = "Copy link"), 2000);
+    });
+  });
+  answerArea.appendChild(btn);
+}
+
+// --- Markdown to HTML ---
+
 function markdownToHtml(md) {
   // Extract tables before escaping, since we need raw pipe characters
   const tablePlaceholders = [];
   md = md.replace(/((?:^\|.+\|[ ]*\n?)+)/gm, (match) => {
     const rows = match.trim().split("\n").filter((r) => r.trim());
-    // Need at least a header + separator + one data row
     if (rows.length < 2) return match;
 
-    // Find the separator row (contains only |, -, :, spaces)
     let sepIndex = rows.findIndex((r) => /^\|[\s:|-]+\|$/.test(r.trim()));
-    if (sepIndex < 0) sepIndex = 1; // assume second row
+    if (sepIndex < 0) sepIndex = 1;
 
     const parseRow = (row) =>
       row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
@@ -126,7 +192,6 @@ function markdownToHtml(md) {
     dataRows.forEach((row) => {
       table += "<tr>";
       row.forEach((cell) => {
-        // Allow bold in cells
         let c = escapeHtml(cell).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
         table += `<td>${c}</td>`;
       });
@@ -141,46 +206,25 @@ function markdownToHtml(md) {
 
   let html = escapeHtml(md);
 
-  // Headers
   html = html.replace(/^### (.+)$/gm, "<h3>$1</h3>");
   html = html.replace(/^## (.+)$/gm, "<h3>$1</h3>");
-
-  // Bold
   html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-
-  // Italic
   html = html.replace(/\*(.+?)\*/g, "<em>$1</em>");
-
-  // Links - [text](url)
   html = html.replace(
     /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
     '<a href="$2" target="_blank" rel="noopener">$1</a>'
   );
-
-  // Bare URLs
   html = html.replace(
     /(?<!")(?<!')(https?:\/\/[^\s<]+)/g,
     '<a href="$1" target="_blank" rel="noopener">$1</a>'
   );
-
-  // Inline code
   html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
-
-  // Blockquotes
   html = html.replace(/^&gt; (.+)$/gm, "<blockquote>$1</blockquote>");
-
-  // Unordered lists
   html = html.replace(/^[-*] (.+)$/gm, "<li>$1</li>");
   html = html.replace(/((?:<li>.*<\/li>\n?)+)/g, "<ul>$1</ul>");
-
-  // Ordered lists
   html = html.replace(/^\d+\. (.+)$/gm, "<li>$1</li>");
-
-  // Paragraphs (double newline)
   html = html.replace(/\n\n/g, "</p><p>");
   html = "<p>" + html + "</p>";
-
-  // Clean up empty paragraphs
   html = html.replace(/<p>\s*<\/p>/g, "");
   html = html.replace(/<p>(<h3>)/g, "$1");
   html = html.replace(/(<\/h3>)<\/p>/g, "$1");
@@ -189,10 +233,8 @@ function markdownToHtml(md) {
   html = html.replace(/<p>(<blockquote>)/g, "$1");
   html = html.replace(/(<\/blockquote>)<\/p>/g, "$1");
 
-  // Restore tables
   tablePlaceholders.forEach((table, i) => {
     html = html.replace(`%%TABLE_${i}%%`, table);
-    // Clean up paragraph wrapping around tables
     html = html.replace(`<p>${table}`, table);
     html = html.replace(`${table}</p>`, table);
   });

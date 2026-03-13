@@ -1,7 +1,10 @@
 require("dotenv").config();
 const express = require("express");
 const Anthropic = require("@anthropic-ai/sdk").default;
+const crypto = require("crypto");
 const path = require("path");
+const fs = require("fs");
+const { saveAnswer, getAnswer } = require("./db");
 
 const app = express();
 app.use(express.json());
@@ -206,7 +209,13 @@ async function executeTool(name, input) {
   }
 }
 
-// --- API endpoint ---
+// --- Helper ---
+
+function generateId() {
+  return crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+}
+
+// --- API endpoints ---
 
 const SYSTEM_PROMPT = `You are AskJC, a helpful assistant for Jersey City, New Jersey residents. You answer questions about city government, services, permits, regulations, departments, elected officials, and how to get things done in Jersey City.
 
@@ -244,6 +253,8 @@ app.post("/api/ask", async (req, res) => {
 
   try {
     let messages = [{ role: "user", content: question.trim() }];
+    const toolSteps = [];
+    let answerText = "";
 
     // Agentic loop: keep going until Claude gives a final text response
     let iterations = 0;
@@ -267,10 +278,9 @@ app.post("/api/ask", async (req, res) => {
       if (toolUseBlocks.length > 0) {
         // Report which tools are being used
         for (const tu of toolUseBlocks) {
-          send("status", {
-            tool: tu.name,
-            query: tu.input.query || tu.input.url || "",
-          });
+          const step = { tool: tu.name };
+          toolSteps.push(step);
+          send("status", step);
         }
 
         // Execute all tool calls
@@ -290,18 +300,30 @@ app.post("/api/ask", async (req, res) => {
 
         // If stop_reason is end_turn with text, we're done
         if (response.stop_reason === "end_turn" && textBlocks.length > 0) {
-          send("answer", { text: textBlocks.map((b) => b.text).join("\n") });
+          answerText = textBlocks.map((b) => b.text).join("\n");
+          send("answer", { text: answerText });
           break;
         }
       } else {
         // Final text response
-        const answer = textBlocks.map((b) => b.text).join("\n");
-        send("answer", { text: answer });
+        answerText = textBlocks.map((b) => b.text).join("\n");
+        send("answer", { text: answerText });
         break;
       }
     }
 
-    send("done", {});
+    // Save to DB and send permalink
+    let id = null;
+    if (answerText) {
+      id = generateId();
+      try {
+        saveAnswer(id, question.trim(), answerText, toolSteps);
+      } catch (err) {
+        console.error("Failed to save answer:", err);
+      }
+    }
+
+    send("done", { id });
     res.end();
   } catch (err) {
     console.error("Error:", err);
@@ -309,6 +331,60 @@ app.post("/api/ask", async (req, res) => {
     res.end();
   }
 });
+
+// --- Permalink API ---
+
+app.get("/api/answers/:id", (req, res) => {
+  const answer = getAnswer(req.params.id);
+  if (!answer) {
+    return res.status(404).json({ error: "Answer not found" });
+  }
+  res.json(answer);
+});
+
+// --- Permalink page (serves index.html with OG tags) ---
+
+const indexHtml = fs.readFileSync(
+  path.join(__dirname, "public", "index.html"),
+  "utf8"
+);
+
+app.get("/a/:id", (req, res) => {
+  const answer = getAnswer(req.params.id);
+  if (!answer) {
+    return res.status(404).send(indexHtml);
+  }
+
+  // Strip markdown for OG description
+  const plainAnswer = answer.answer
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/\*(.+?)\*/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[#|`>-]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+
+  const ogTags =
+    `<meta property="og:title" content="${escapeAttr(answer.question)} - AskJC">` +
+    `<meta property="og:description" content="${escapeAttr(plainAnswer)}">` +
+    `<meta property="og:type" content="article">`;
+
+  const html = indexHtml
+    .replace("<title>AskJC - Jersey City Government Assistant</title>",
+      `<title>${escapeHtml(answer.question)} - AskJC</title>`)
+    .replace("</head>", ogTags + "</head>");
+
+  res.send(html);
+});
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function escapeAttr(s) {
+  return escapeHtml(s).replace(/"/g, "&quot;");
+}
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
