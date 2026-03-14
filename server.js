@@ -300,7 +300,7 @@ app.post("/api/ask", async (req, res) => {
 
       console.log(`[ask] llm call #${iterations} ${Date.now() - reqStart}ms`);
       const response = await anthropic.messages.create({
-        model: "claude-haiku-4-5-20251001",
+        model: "claude-sonnet-4-6",
         max_tokens: 1500,
         system: SYSTEM_PROMPT,
         tools,
@@ -355,7 +355,7 @@ app.post("/api/ask", async (req, res) => {
     if (!answerText && messages.length > 1) {
       console.log(`[ask] forcing final answer after ${iterations} iterations ${Date.now() - reqStart}ms`);
       const finalResponse = await anthropic.messages.create({
-        model: "claude-haiku-4-5-20251001",
+        model: "claude-sonnet-4-6",
         max_tokens: 1500,
         system: SYSTEM_PROMPT + "\n\nIMPORTANT: You must now provide your final answer based on the information you've already gathered. Do NOT call any more tools.",
         messages,
