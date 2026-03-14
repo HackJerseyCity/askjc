@@ -354,12 +354,37 @@ app.post("/api/ask", async (req, res) => {
     // If the loop exhausted iterations without a final answer, force one
     if (!answerText && messages.length > 1) {
       console.log(`[ask] forcing final answer after ${iterations} iterations ${Date.now() - reqStart}ms`);
+
+      // Collect all tool results from the conversation to build context
+      const toolContext = [];
+      for (const msg of messages) {
+        if (Array.isArray(msg.content)) {
+          for (const block of msg.content) {
+            if (block.type === "tool_result") {
+              try {
+                const parsed = JSON.parse(block.content);
+                toolContext.push(JSON.stringify(parsed).slice(0, 1000));
+              } catch {
+                toolContext.push(String(block.content).slice(0, 1000));
+              }
+            }
+          }
+        }
+      }
+
       const finalResponse = await anthropic.messages.create({
         model: "claude-sonnet-4-6",
         max_tokens: 1500,
-        system: SYSTEM_PROMPT + "\n\nIMPORTANT: You must now provide your final answer based on the information you've already gathered. Do NOT call any more tools.",
-        messages,
+        system: SYSTEM_PROMPT,
+        messages: [
+          {
+            role: "user",
+            content: `Based on the following search results, answer this question: "${q}"\n\nSearch results:\n${toolContext.join("\n\n")}`,
+          },
+        ],
       });
+      console.log(`[ask] forced response stop=${finalResponse.stop_reason} blocks=${finalResponse.content.length} ${Date.now() - reqStart}ms`);
+
       const finalText = finalResponse.content
         .filter((b) => b.type === "text")
         .map((b) => b.text)
