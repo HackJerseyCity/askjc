@@ -8,6 +8,17 @@ const { saveAnswer, getAnswer, findSimilarAnswer, logQuery, getTopQueries, getQu
 
 const app = express();
 app.use(express.json());
+
+// --- Request logging ---
+app.use((req, res, next) => {
+  if (req.path === "/up") return next();
+  const start = Date.now();
+  res.on("finish", () => {
+    console.log(`${req.method} ${req.path} ${res.statusCode} ${Date.now() - start}ms`);
+  });
+  next();
+});
+
 app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/up", (req, res) => res.send("OK"));
@@ -75,6 +86,8 @@ const JC_PROVIDERS = '["6189744-20174812","6189660-20479241","6189660-20894076"]
 let jcSessionCookie = null;
 let jcSessionExpiry = 0;
 
+const FETCH_TIMEOUT = 10000; // 10s timeout for external requests
+
 async function getJCSession() {
   if (jcSessionCookie && Date.now() < jcSessionExpiry) {
     return jcSessionCookie;
@@ -82,6 +95,7 @@ async function getJCSession() {
   const resp = await fetch("https://www.jerseycitynj.gov/", {
     headers: { "User-Agent": UA },
     redirect: "follow",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT),
   });
   const setCookie = resp.headers.getSetCookie?.() || [];
   const sessionCookie = setCookie
@@ -112,6 +126,7 @@ async function searchJCWebsite(query) {
         ...(cookie ? { Cookie: cookie } : {}),
       },
       body: JC_PROVIDERS,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT),
     });
     const data = await resp.json();
     if (Array.isArray(data)) {
@@ -138,6 +153,7 @@ async function fetchJCPage(url) {
     const resp = await fetch(url, {
       headers: { "User-Agent": UA },
       redirect: "follow",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT),
     });
     const html = await resp.text();
     // Extract meaningful text content from the page body
@@ -174,6 +190,7 @@ async function searchMunicipalCode(query) {
     });
     const url = `https://library.municode.com/localapi/search?${params}`;
     const resp = await fetch(url, {
+      signal: AbortSignal.timeout(FETCH_TIMEOUT),
       headers: {
         Accept: "application/json, text/plain, */*",
         "User-Agent": UA,
@@ -251,11 +268,16 @@ app.post("/api/ask", async (req, res) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
+  const reqStart = Date.now();
+  const q = question.trim();
+  console.log(`[ask] question="${q}" force=${!!force}`);
+
   // Check cache first (unless forced refresh)
   if (!force) {
-    const cached = findSimilarAnswer(question.trim());
+    const cached = findSimilarAnswer(q);
     if (cached) {
-      logQuery(question.trim(), true);
+      console.log(`[ask] cache hit id=${cached.id} similarity=${cached.similarity.toFixed(2)} ${Date.now() - reqStart}ms`);
+      logQuery(q, true);
       cached.toolSteps.forEach((step) => send("status", step));
       send("answer", { text: cached.answer });
       send("done", { id: cached.id, cached: true });
@@ -265,7 +287,7 @@ app.post("/api/ask", async (req, res) => {
   }
 
   try {
-    let messages = [{ role: "user", content: question.trim() }];
+    let messages = [{ role: "user", content: q }];
     const toolSteps = [];
     let answerText = "";
 
@@ -276,6 +298,7 @@ app.post("/api/ask", async (req, res) => {
     while (iterations < MAX_ITERATIONS) {
       iterations++;
 
+      console.log(`[ask] llm call #${iterations} ${Date.now() - reqStart}ms`);
       const response = await anthropic.messages.create({
         model: "claude-haiku-4-5-20251001",
         max_tokens: 1500,
@@ -283,6 +306,7 @@ app.post("/api/ask", async (req, res) => {
         tools,
         messages,
       });
+      console.log(`[ask] llm response stop=${response.stop_reason} ${Date.now() - reqStart}ms`);
 
       // Check if Claude wants to use tools
       const toolUseBlocks = response.content.filter((b) => b.type === "tool_use");
@@ -299,7 +323,9 @@ app.post("/api/ask", async (req, res) => {
         // Execute all tool calls
         const toolResults = [];
         for (const tu of toolUseBlocks) {
+          console.log(`[ask] tool ${tu.name} input=${JSON.stringify(tu.input).slice(0, 100)} ${Date.now() - reqStart}ms`);
           const result = await executeTool(tu.name, tu.input);
+          console.log(`[ask] tool ${tu.name} done ${Date.now() - reqStart}ms`);
           toolResults.push({
             type: "tool_result",
             tool_use_id: tu.id,
@@ -324,6 +350,8 @@ app.post("/api/ask", async (req, res) => {
         break;
       }
     }
+
+    console.log(`[ask] complete iterations=${iterations} answer=${answerText.length}chars ${Date.now() - reqStart}ms`);
 
     // Save to DB and send permalink
     let id = null;
