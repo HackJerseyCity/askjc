@@ -351,6 +351,25 @@ app.post("/api/ask", async (req, res) => {
       }
     }
 
+    // If the loop exhausted iterations without a final answer, force one
+    if (!answerText && messages.length > 1) {
+      console.log(`[ask] forcing final answer after ${iterations} iterations ${Date.now() - reqStart}ms`);
+      const finalResponse = await anthropic.messages.create({
+        model: "claude-haiku-4-5-20251001",
+        max_tokens: 1500,
+        system: SYSTEM_PROMPT + "\n\nIMPORTANT: You must now provide your final answer based on the information you've already gathered. Do NOT call any more tools.",
+        messages,
+      });
+      const finalText = finalResponse.content
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join("\n");
+      if (finalText) {
+        answerText = finalText;
+        send("answer", { text: answerText });
+      }
+    }
+
     console.log(`[ask] complete iterations=${iterations} answer=${answerText.length}chars ${Date.now() - reqStart}ms`);
 
     // Save to DB and send permalink
